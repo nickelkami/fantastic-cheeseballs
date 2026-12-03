@@ -130,7 +130,7 @@ def calculate_standings(my_teams, h2h, count_division_winners=False):
         else:
             standings.extend(break_ties(tied_group, h2h))
 
-    return standings
+    return standings, winners
 
 
 def reset_simulation(my_teams):
@@ -143,6 +143,48 @@ def record_standings(standings):
         team.sims_finished_at[place] = team.sims_finished_at.get(place, 0) + 1
 
 
+def get_team_scenario(remaining_matchups, outcome, team_id):
+    """Return wins/losses for one team across its remaining matchups."""
+    scenario = []
+    for matchup, home_team_wins in zip(remaining_matchups, outcome):
+        if matchup.home_team.team_id == team_id:
+            scenario.append(home_team_wins)
+        elif matchup.away_team.team_id == team_id:
+            scenario.append(not home_team_wins)
+    return tuple(scenario)
+
+
+def record_scenario_standings(my_teams, remaining_matchups, outcome, standings, division_winners):
+    for place, team in enumerate(standings, start=1):
+        scenario = get_team_scenario(
+            remaining_matchups, outcome, team.espn_team.team_id
+        )
+        team.record_scenario_result(
+            scenario,
+            place,
+            won_division=team in division_winners,
+        )
+
+
+def format_scenario(scenario):
+    if not scenario:
+        return "No remaining games"
+
+    if len(scenario) == 2:
+        labels = (
+            "Win both games",
+            "Win first / lose second",
+            "Lose first / win second",
+            "Lose both games",
+        )
+        outcome_labels = ((True, True), (True, False), (False, True), (False, False))
+        for label, outcome in zip(labels, outcome_labels):
+            if scenario == outcome:
+                return label
+
+    return " / ".join("Win" if won else "Lose" for won in scenario)
+
+
 def monte_carlo(league, my_teams, h2h, iterations=1000):
     remaining_matchups = get_remaining_matchups(league)
 
@@ -153,12 +195,12 @@ def monte_carlo(league, my_teams, h2h, iterations=1000):
             home_team_wins = random.choice((True, False))
             record_matchup(my_teams, matchup, home_team_wins)
 
-        standings = calculate_standings(my_teams, h2h, count_division_winners=True)
+        standings, _ = calculate_standings(my_teams, h2h, count_division_winners=True)
         record_standings(standings)
         reset_simulation(my_teams)
 
 
-def exhaustive(league, my_teams, h2h):
+def exhaustive(league, my_teams, h2h, divide_by_team=False):
     remaining_matchups = get_remaining_matchups(league)
     outcome_count = 2 ** len(remaining_matchups)
 
@@ -173,12 +215,24 @@ def exhaustive(league, my_teams, h2h):
         for matchup, home_team_wins in zip(remaining_matchups, outcome):
             record_matchup(my_teams, matchup, home_team_wins)
 
-        standings = calculate_standings(my_teams, h2h, count_division_winners=True)
+        standings, division_winners = calculate_standings(
+            my_teams, h2h, count_division_winners=True
+        )
         record_standings(standings)
+
+        if divide_by_team:
+            record_scenario_standings(
+                my_teams,
+                remaining_matchups,
+                outcome,
+                standings,
+                division_winners,
+            )
+
         reset_simulation(my_teams)
 
 
-def print_results(my_teams, outcome_count):
+def print_results(my_teams, outcome_count, divide_by_team=False):
     print("\n")
     for team in my_teams.values():
         print(f"Data for {team.espn_team.team_name}")
@@ -189,6 +243,28 @@ def print_results(my_teams, outcome_count):
         for place, count in sorted(team.sims_finished_at.items()):
             percentage = count / outcome_count * 100
             print(f"{place} --- {count} times ({percentage:.2f}%)")
+
+        if divide_by_team:
+            print("\nDistribution by remaining-game results:")
+            scenarios = sorted(
+                team.sims_finished_at_by_scenario,
+                key=lambda scenario: tuple(1 if win else 0 for win in scenario),
+                reverse=True,
+            )
+            for scenario in scenarios:
+                finishing = team.sims_finished_at_by_scenario[scenario]
+                scenario_count = sum(finishing.values())
+                division_wins = team.sims_won_division_by_scenario.get(scenario, 0)
+                division_percentage = division_wins / scenario_count * 100
+
+                print(f"\n{format_scenario(scenario)}: {scenario_count:,} outcomes")
+                print(
+                    f"Times winning {team.espn_team.division_name} division: "
+                    f"{division_wins} ({division_percentage:.2f}%)"
+                )
+                for place, count in sorted(finishing.items()):
+                    percentage = count / scenario_count * 100
+                    print(f"{place} --- {count} times ({percentage:.2f}%)")
         print()
 
 
@@ -212,11 +288,19 @@ def parse_args():
         action="store_true",
         help="Use total points instead of head-to-head tiebreakers",
     )
+    parser.add_argument(
+        "--divide-by-team",
+        action="store_true",
+        help="For exhaustive simulations, split each team's results by its remaining wins/losses",
+    )
     return parser.parse_args()
 
 
 if __name__ == '__main__':
     args = parse_args()
+    if args.divide_by_team and args.method != "exhaustive":
+        raise SystemExit("--divide-by-team is only available with the exhaustive method")
+
     league = init_league()
     my_teams = {team.team_id: ExtTeam(team) for team in league.teams}
 
@@ -226,9 +310,9 @@ if __name__ == '__main__':
     if args.method == "exhaustive":
         remaining_matchups = get_remaining_matchups(league)
         outcome_count = 2 ** len(remaining_matchups)
-        exhaustive(league, my_teams, h2h)
+        exhaustive(league, my_teams, h2h, divide_by_team=args.divide_by_team)
     else:
         outcome_count = args.iterations
         monte_carlo(league, my_teams, h2h, args.iterations)
 
-    print_results(my_teams, outcome_count)
+    print_results(my_teams, outcome_count, divide_by_team=args.divide_by_team)

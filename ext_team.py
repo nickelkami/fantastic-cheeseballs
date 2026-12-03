@@ -19,6 +19,8 @@ class ExtTeam:
         # meta variables
         self.sims_finished_at = {}
         self.sims_won_division = 0
+        self.sims_finished_at_by_scenario = {}
+        self.sims_won_division_by_scenario = {}
 
     def record_past_result(self, opponent, did_win):
         if did_win:
@@ -44,3 +46,12 @@ class ExtTeam:
     @property
     def name(self):
         return self.espn_team.team_name
+
+    def record_scenario_result(self, scenario, place, won_division=False):
+        """Record one exhaustive result under a team's remaining-game scenario."""
+        finishing = self.sims_finished_at_by_scenario.setdefault(scenario, {})
+        finishing[place] = finishing.get(place, 0) + 1
+
+        if won_division:
+            wins = self.sims_won_division_by_scenario.setdefault(scenario, 0)
+            self.sims_won_division_by_scenario[scenario] = wins + 1

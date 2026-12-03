@@ -11,5 +11,6 @@
 - Run `python simulate.py` to use the default Monte Carlo simulation with 1000 iterations.
 - Run `python simulate.py monte-carlo --iterations 5000` to choose the number of Monte Carlo iterations.
 - Run `python simulate.py exhaustive` to evaluate every possible result for every remaining matchup.
+- Run `python simulate.py exhaustive --divide-by-team` to additionally split every team's standings distribution by its remaining-game record. For a team with two games, this shows win-win, win-loss, loss-win, and loss-loss scenarios.
 - Exhaustive simulation grows as `2^n`, where `n` is the number of remaining games. It is practical for a small number of remaining matchups, such as two weeks with 12 games.
 - Head-to-head records are used for tiebreakers by default. Use `--points-tiebreaker` to use total points instead.
